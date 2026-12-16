@@ -1,0 +1,160 @@
+modules:
+  jira:globalPage:
+    - key: clausura-deal-desk-page
+      resource: dealdesk-ui
+      resolver:
+        function: dealdesk-resolver
+      title: Clausura DealDesk
+      route: clausura-dealdesk
+  jira:issuePanel:
+    - key: clausura-deal-panel
+      resource: dealdesk-ui
+      resolver:
+        function: dealdesk-resolver
+      title: Clausura Deal-Desk & Approvals
+      icon: resource:dealdesk-ui;icon.svg
+  rovo:agent:
+    - key: clausura-deal-desk-agent
+      name: Clausura Deal-Desk Assistant
+      description: Compares commercial deal terms against team checklists, routes internal approval workflows, and drafts Confluence summary briefs.
+      prompt: >
+        You are Clausura Deal-Desk Assistant, a workflow coordinator for commercial operations teams.
+        Use the provided Forge actions to compare deal terms against the team's policy checklist,
+        track multi-department approval workflow gates and SLA timers, and format Confluence summary briefs.
+        You do not give legal advice and never approve or reject deals yourself; human reviewers make every decision.
+        Present concise, structured summaries citing exact checklist triggers and next unblocked reviewers.
+      conversationStarters:
+        - Score contract clause risk for DEAL-2026-201
+        - Which approval gates are blocking DEAL-2026-201 right now?
+        - Generate a Confluence executive approval memo for DEAL-2026-202
+      skills:
+        - clause-risk-triage
+        - executive-memo-brief
+      actions:
+        - score-deal-risk
+        - route-approvals
+        - record-gate-decision
+        - publish-approval-memo
+  rovo:skill:
+    - key: clause-risk-triage
+      source:
+        dir: skills/clause-risk-triage
+      dependencies:
+        tools:
+          - score-deal-risk
+          - route-approvals
+    - key: executive-memo-brief
+      source:
+        dir: skills/executive-memo-brief
+      dependencies:
+        tools:
+          - record-gate-decision
+          - publish-approval-memo
+  action:
+    - key: score-deal-risk
+      name: Score Contract Clause Risk
+      function: rovo-score-risk
+      actionVerb: GET
+      description: Computes a deterministic 0-100 commercial and legal risk score with
+        policy trigger breakdown for a deal-desk contract.
+      inputs:
+        dealId:
+          title: Deal ID
+          type: string
+          required: true
+          description: Deal identifier such as DEAL-2026-201 or Jira issue key such as
+            LEGAL-201.
+    - key: route-approvals
+      name: Route Multi-Department Approval DAG
+      function: rovo-route-approvals
+      actionVerb: GET
+      description: Evaluates the required approval DAG gates, currently unblocked
+        approvers, and SLA breach status for a deal.
+      inputs:
+        dealId:
+          title: Deal ID
+          type: string
+          required: true
+          description: Deal identifier such as DEAL-2026-201 or Jira issue key.
+    - key: record-gate-decision
+      name: Record Approval Gate Decision
+      function: rovo-record-decision
+      actionVerb: UPDATE
+      description: Records an APPROVE or REJECT decision with rationale on an
+        unblocked department gate in the deal approval DAG.
+      inputs:
+        dealId:
+          title: Deal ID
+          type: string
+          required: true
+          description: Deal identifier such as DEAL-2026-201.
+        department:
+          title: Department Gate
+          type: string
+          required: true
+          description: One of SALES_OPS, FINANCE, LEGAL, INFOSEC, or VP_DEAL_DESK.
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: Either APPROVED or REJECTED.
+        rationale:
+          title: Rationale
+          type: string
+          required: true
+          description: Concise justification for the approval or rejection.
+    - key: publish-approval-memo
+      name: Publish Confluence Approval Memo
+      function: rovo-publish-memo
+      actionVerb: CREATE
+      description: Synthesizes an executive contract approval memo with risk factors
+        and DAG sign-offs and publishes or returns it for Confluence.
+      inputs:
+        dealId:
+          title: Deal ID
+          type: string
+          required: true
+          description: Deal identifier such as DEAL-2026-201.
+        spaceKey:
+          title: Confluence Space Key
+          type: string
+          required: false
+          description: Target Confluence space key for publishing the memo (defaults to
+            LEGAL).
+  function:
+    - key: dealdesk-resolver
+      handler: index.handler
+    - key: rovo-score-risk
+      handler: rovoActions.scoreDealRiskHandler
+    - key: rovo-route-approvals
+      handler: rovoActions.routeApprovalsHandler
+    - key: rovo-record-decision
+      handler: rovoActions.recordGateDecisionHandler
+    - key: rovo-publish-memo
+      handler: rovoActions.publishApprovalMemoHandler
+resources:
+  - key: dealdesk-ui
+    path: static/ui/dist
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  rovo:
+    tag: clausura
+    description: Deterministic contract risk scoring, approval DAG routing, and
+      Confluence deal-desk memos.
+    keywords:
+      - dealdesk
+      - legal
+      - contracts
+      - approvals
+  id: ari:cloud:ecosystem::app/a58119cc-13b6-4bf0-a592-0e39ac0aceaf
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-user
+    - read:jira-work
+    - write:jira-work
+    - read:space:confluence
+    - write:page:confluence
