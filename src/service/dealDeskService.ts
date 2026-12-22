@@ -19,9 +19,11 @@ import type {
   PaymentTerms,
   RiskAssessment
 } from '../domain/types';
-import type {
-  ConfluencePublishResult,
-  DealDeskAdapter
+import {
+  sanitizeConfluenceSpaceKey,
+  type ConfluencePublishResult,
+  type DealDeskAdapter,
+  type DealDeskState
 } from '../adapters/contracts';
 import { createDemoDeals } from '../adapters/simulatorAdapter';
 
@@ -128,9 +130,32 @@ export class DealDeskService {
     );
   }
 
+  private async ensureInitializedState(): Promise<DealDeskState> {
+    const state = await this.adapter.loadState();
+    if (
+      this.adapter.mode === 'FORGE_LIVE' &&
+      !state.initialized &&
+      state.deals.length === 0
+    ) {
+      const nowIso = new Date().toISOString();
+      const seeded: DealDeskState = {
+        deals: createDemoDeals(nowIso),
+        simulated: true,
+        initialized: true,
+        lastUpdatedAt: nowIso
+      };
+      if (this.adapter.seedInitialState) {
+        return this.adapter.seedInitialState(seeded);
+      }
+      await this.adapter.saveState(seeded);
+      return seeded;
+    }
+    return state;
+  }
+
   async getDashboard(): Promise<DealDeskDashboard> {
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const nowIso = new Date().toISOString();
@@ -158,7 +183,7 @@ export class DealDeskService {
   }
 
   async getDealByIdOrKey(dealIdOrKey: string): Promise<EnrichedDeal | null> {
-    const state = await this.adapter.loadState();
+    const state = await this.ensureInitializedState();
     const idx = this.findDealIndex(state.deals, dealIdOrKey);
     const deal = idx >= 0 ? state.deals[idx] : undefined;
     return deal ? enrichDeal(deal, new Date().toISOString()) : null;
@@ -170,6 +195,7 @@ export class DealDeskService {
     await this.adapter.saveState({
       deals,
       simulated: true,
+      initialized: true,
       lastUpdatedAt: nowIso
     });
     return this.getDashboard();
@@ -179,6 +205,7 @@ export class DealDeskService {
     await this.adapter.saveState({
       deals: [],
       simulated: this.adapter.mode === 'SIMULATOR',
+      initialized: true,
       lastUpdatedAt: new Date().toISOString()
     });
     return this.getDashboard();
@@ -271,6 +298,7 @@ export class DealDeskService {
     await this.adapter.saveState({
       ...state,
       deals: [deal, ...state.deals],
+      initialized: true,
       lastUpdatedAt: nowIso
     });
 
@@ -286,7 +314,7 @@ export class DealDeskService {
     }
   ): Promise<EnrichedDeal> {
     const safeId = sanitizeText(dealId, 48);
-    const state = await this.adapter.loadState();
+    const state = await this.ensureInitializedState();
     const idx = this.findDealIndex(state.deals, safeId);
     const existing = idx >= 0 ? state.deals[idx] : undefined;
     if (!existing) {
@@ -365,7 +393,7 @@ export class DealDeskService {
     const rationale = sanitizeText(input.rationale, 320);
 
     const [state, actor] = await Promise.all([
-      this.adapter.loadState(),
+      this.ensureInitializedState(),
       this.adapter.getCurrentActor()
     ]);
     const idx = this.findDealIndex(state.deals, input.dealId);
@@ -398,7 +426,7 @@ export class DealDeskService {
   }
 
   async publishMemo(dealIdOrKey: string, spaceKey = 'LEGAL'): Promise<ConfluencePublishResult> {
-    const state = await this.adapter.loadState();
+    const state = await this.ensureInitializedState();
     const idx = this.findDealIndex(state.deals, dealIdOrKey);
     const existing = idx >= 0 ? state.deals[idx] : undefined;
     if (!existing) {
@@ -406,7 +434,13 @@ export class DealDeskService {
     }
     const nowIso = new Date().toISOString();
     const memo = buildApprovalMemo(existing, nowIso);
-    const result = await this.adapter.publishConfluenceMemo(spaceKey, memo);
+    const cleanRequested = sanitizeConfluenceSpaceKey(spaceKey);
+    const allowSpaceFallback = state.simulated && cleanRequested.toUpperCase() === 'LEGAL';
+    const result = await this.adapter.publishConfluenceMemo(
+      cleanRequested,
+      memo,
+      allowSpaceFallback
+    );
 
     if (result.published && result.pageUrl) {
       const nextDeals = [...state.deals];

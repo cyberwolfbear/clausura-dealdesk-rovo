@@ -1,9 +1,10 @@
 import type { DealRecord, MemoArtifact } from '../domain/types';
-import type {
-  ActorProfile,
-  ConfluencePublishResult,
-  DealDeskAdapter,
-  DealDeskState
+import {
+  sanitizeConfluenceSpaceKey,
+  type ActorProfile,
+  type ConfluencePublishResult,
+  type DealDeskAdapter,
+  type DealDeskState
 } from './contracts';
 
 export function createDemoDeals(referenceNowIso = new Date().toISOString()): DealRecord[] {
@@ -163,7 +164,7 @@ export function createSimulatorDealAdapter(options?: {
           memo
         };
       }
-      const cleanKey = spaceKey.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'LEGAL';
+      const cleanKey = sanitizeConfluenceSpaceKey(spaceKey);
       const slug = encodeURIComponent(memo.title.slice(0, 48));
       return {
         published: true,
